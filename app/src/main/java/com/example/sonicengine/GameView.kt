@@ -5,123 +5,128 @@ import android.graphics.*
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
-import java.io.IOException
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sign
 
 class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback, Runnable {
     private var thread: Thread? = null
     private var isPlaying = false
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var screenX = 0
-    private var screenY = 0
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private var screenW = 0f
+    private var screenH = 0f
 
-    // Camera
-    private var cameraX = 0f
-    private var cameraY = 0f
+    // Camera (com look-ahead estilo Sonic)
+    private var camX = 0f
+    private var camLookAhead = 0f
 
-    // Sonic physics (estilo clássico com aceleração)
-    private var sonicX = 200f
-    private var sonicY = 400f
-    private var velocityX = 0f
-    private var velocityY = 0f
-    private val maxSpeed = 12f
-    private val acceleration = 0.6f
-    private val deceleration = 0.8f
-    private val gravity = 0.75f
-    private val jumpForce = -16f
-    private var isJumping = false
+    // Sonic - constantes baseadas no Sonic 1 (escaladas)
+    private var sonicX = 300f
+    private var sonicY = 500f
+    private var velX = 0f
+    private var velY = 0f
+    private val ACCEL = 0.35f          // aceleração no chão
+    private val DECEL = 1.8f           // freio forte ao inverter
+    private val FRICTION = 0.28f       // fricção sem input
+    private val TOP_SPEED = 9.5f
+    private val GRAVITY = 0.55f
+    private val JUMP_FORCE = -13.5f
+    private val AIR_ACCEL = 0.22f
+    private val JUMP_CUTOFF = -6f      // corta o pulo se soltar cedo
     private var facingRight = true
     private var onGround = false
+    private var jumping = false
+    private var jumpHeld = false
+
+    // Escala do sprite (original ~30px, no vídeo aparece maior)
+    private val SPRITE_SCALE = 3.2f
 
     // HUD
     private var score = 0
     private var rings = 0
-    private var timeSeconds = 0
-    private var timeFrames = 0
+    private var timeSec = 0
+    private var timeFrame = 0
     private val hudPaint = Paint().apply {
         color = Color.WHITE
-        textSize = 42f
-        typeface = Typeface.MONOSPACE
-        setShadowLayer(4f, 2f, 2f, Color.BLACK)
+        textSize = 48f
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        setShadowLayer(6f, 3f, 3f, Color.BLACK)
     }
 
-    // Animations
-    private val idleFrames = mutableListOf<Bitmap>()
-    private val runFrames = mutableListOf<Bitmap>()
-    private val jumpFrames = mutableListOf<Bitmap>()
-    private val spinFrames = mutableListOf<Bitmap>()
-    private var currentFrame = 0
-    private var frameTimer = 0
-    private var currentAnimation = "idle"
+    // Animações
+    private val idle = mutableListOf<Bitmap>()
+    private val run = mutableListOf<Bitmap>()
+    private val jump = mutableListOf<Bitmap>()
+    private val spin = mutableListOf<Bitmap>()
+    private var frame = 0
+    private var frameTick = 0
 
-    // Level
-    private val levelChunks = mutableListOf<Bitmap>()
+    // Level chunks
+    private val chunks = mutableListOf<Bitmap>()
 
-    // Controls
-    private val controlButtons = mutableMapOf<String, Bitmap>()
-    private var leftPressed = false
-    private var rightPressed = false
-    private var jumpPressed = false
-    private var leftBtnRect = RectF()
-    private var rightBtnRect = RectF()
-    private var jumpBtnRect = RectF()
+    // Controles
+    private val buttons = mutableMapOf<String, Bitmap>()
+    private var leftDown = false
+    private var rightDown = false
+    private var jumpDown = false
+    private var leftR = RectF()
+    private var rightR = RectF()
+    private var jumpR = RectF()
 
     init {
         holder.addCallback(this)
         isFocusable = true
-        loadSprites()
-        loadControls()
+        loadAssets()
     }
 
-    private fun loadSprites() {
+    private fun loadAssets() {
         try {
             val am = context.assets
-            for (i in 1..30) {
-                val name = String.format("sprites/sonic_%02d.png", i)
-                val bmp = BitmapFactory.decodeStream(am.open(name))
-                when {
-                    i <= 3 -> idleFrames.add(bmp)
-                    i <= 10 -> runFrames.add(bmp)
-                    i <= 16 -> jumpFrames.add(bmp)
-                    else -> spinFrames.add(bmp)
-                }
+            for (i in 1..40) {
+                try {
+                    val bmp = BitmapFactory.decodeStream(am.open(String.format("sprites/sonic_%02d.png", i)))
+                    val scaled = Bitmap.createScaledBitmap(
+                        bmp,
+                        (bmp.width * SPRITE_SCALE).toInt(),
+                        (bmp.height * SPRITE_SCALE).toInt(),
+                        false
+                    )
+                    when {
+                        i <= 4 -> idle.add(scaled)
+                        i <= 14 -> run.add(scaled)
+                        i <= 22 -> jump.add(scaled)
+                        else -> spin.add(scaled)
+                    }
+                } catch (_: Exception) {}
             }
-            for (i in 1..3) {
-                val name = String.format("chunks/chunk_%02d.png", i)
-                levelChunks.add(BitmapFactory.decodeStream(am.open(name)))
+            for (i in 1..8) {
+                try {
+                    chunks.add(BitmapFactory.decodeStream(am.open(String.format("chunks/chunk_%02d.png", i))))
+                } catch (_: Exception) {}
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
-
-    private fun loadControls() {
-        try {
-            val am = context.assets
-            controlButtons["left"] = BitmapFactory.decodeStream(am.open("controles/botao_02.png"))
-            controlButtons["right"] = BitmapFactory.decodeStream(am.open("controles/botao_03.png"))
-            controlButtons["jump"] = BitmapFactory.decodeStream(am.open("controles/botao_11.png"))
+            try {
+                buttons["left"] = BitmapFactory.decodeStream(am.open("controles/botao_02.png"))
+                buttons["right"] = BitmapFactory.decodeStream(am.open("controles/botao_03.png"))
+                buttons["jump"] = BitmapFactory.decodeStream(am.open("controles/botao_11.png"))
+            } catch (_: Exception) {}
         } catch (e: Exception) { e.printStackTrace() }
     }
 
-    override fun surfaceCreated(holder: SurfaceHolder) {
-        screenX = width
-        screenY = height
-        setupControls()
+    override fun surfaceCreated(h: SurfaceHolder) {
+        screenW = width.toFloat()
+        screenH = height.toFloat()
+        val s = 150f
+        val m = 24f
+        leftR = RectF(m, screenH - s - m, m + s, screenH - m)
+        rightR = RectF(m + s + 12, screenH - s - m, m + s * 2 + 12, screenH - m)
+        jumpR = RectF(screenW - s - m, screenH - s - m, screenW - m, screenH - m)
         isPlaying = true
-        thread = Thread(this)
-        thread?.start()
+        thread = Thread(this).apply { start() }
     }
 
-    private fun setupControls() {
-        val s = 140f
-        val m = 30f
-        leftBtnRect = RectF(m, screenY - s - m, m + s, screenY - m)
-        rightBtnRect = RectF(m + s + 15, screenY - s - m, m + s * 2 + 15, screenY - m)
-        jumpBtnRect = RectF(screenX - s - m, screenY - s - m, screenX - m, screenY - m)
-    }
-
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
-    override fun surfaceDestroyed(holder: SurfaceHolder) {
+    override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hgt: Int) {}
+    override fun surfaceDestroyed(h: SurfaceHolder) {
         isPlaying = false
         thread?.join()
     }
@@ -135,139 +140,161 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     }
 
     private fun update() {
-        // Física com aceleração (estilo Sonic)
-        if (leftPressed) {
-            velocityX -= acceleration
-            facingRight = false
-        } else if (rightPressed) {
-            velocityX += acceleration
-            facingRight = true
+        // Movimento horizontal estilo Sonic
+        if (onGround) {
+            if (leftDown && !rightDown) {
+                if (velX > 0) velX -= DECEL else velX -= ACCEL
+                facingRight = false
+            } else if (rightDown && !leftDown) {
+                if (velX < 0) velX += DECEL else velX += ACCEL
+                facingRight = true
+            } else {
+                // Fricção
+                if (abs(velX) < FRICTION) velX = 0f
+                else velX -= FRICTION * sign(velX)
+            }
+            velX = velX.coerceIn(-TOP_SPEED, TOP_SPEED)
         } else {
-            // Desaceleração
-            if (velocityX > 0) velocityX = maxOf(0f, velocityX - deceleration)
-            if (velocityX < 0) velocityX = minOf(0f, velocityX + deceleration)
+            // Controle no ar (mais fraco)
+            if (leftDown) velX -= AIR_ACCEL
+            if (rightDown) velX += AIR_ACCEL
+            velX = velX.coerceIn(-TOP_SPEED, TOP_SPEED)
         }
 
-        velocityX = velocityX.coerceIn(-maxSpeed, maxSpeed)
-
-        if (jumpPressed && onGround) {
-            velocityY = jumpForce
-            isJumping = true
+        // Pulo variável
+        if (jumpDown && onGround && !jumping) {
+            velY = JUMP_FORCE
+            jumping = true
             onGround = false
-            rings += 1 // só pra demonstrar
+            jumpHeld = true
+        }
+        if (!jumpDown) jumpHeld = false
+        if (jumping && !jumpHeld && velY < JUMP_CUTOFF) {
+            velY = JUMP_CUTOFF
         }
 
-        if (!onGround) velocityY += gravity
+        if (!onGround) velY += GRAVITY
 
-        sonicX += velocityX
-        sonicY += velocityY
+        sonicX += velX
+        sonicY += velY
 
-        // Chão simples
-        val ground = screenY - 120f
-        if (sonicY + 48 > ground) {
-            sonicY = ground - 48
-            velocityY = 0f
+        // Chão
+        val groundY = screenH - 140f
+        val sonicH = (idle.firstOrNull()?.height ?: 96).toFloat()
+        if (sonicY + sonicH > groundY) {
+            sonicY = groundY - sonicH
+            velY = 0f
             onGround = true
-            isJumping = false
-        } else onGround = false
+            jumping = false
+        } else {
+            onGround = false
+        }
 
-        // Câmera (segue o Sonic com suavização)
-        val targetCamX = sonicX - screenX / 2f + 40
-        cameraX += (targetCamX - cameraX) * 0.12f
-        cameraX = maxOf(0f, cameraX)
+        // Limites
+        if (sonicX < 40f) sonicX = 40f
+
+        // Câmera com look-ahead
+        val look = if (facingRight) 80f else -80f
+        camLookAhead += (look - camLookAhead) * 0.08f
+        val target = sonicX - screenW * 0.4f + camLookAhead
+        camX += (target - camX) * 0.15f
+        camX = max(0f, camX)
 
         // Tempo
-        timeFrames++
-        if (timeFrames >= 60) {
-            timeFrames = 0
-            timeSeconds++
+        timeFrame++
+        if (timeFrame >= 60) {
+            timeFrame = 0
+            timeSec++
         }
 
-        // Animação
-        frameTimer++
-        val animSpeed = if (kotlin.math.abs(velocityX) > 6) 3 else 5
-        if (frameTimer >= animSpeed) {
-            frameTimer = 0
+        // Animação baseada na velocidade
+        frameTick++
+        val speed = abs(velX)
+        val delay = when {
+            !onGround -> 4
+            speed > 7f -> 2
+            speed > 3f -> 3
+            speed > 0.5f -> 5
+            else -> 8
+        }
+        if (frameTick >= delay) {
+            frameTick = 0
             val list = when {
-                isJumping || !onGround -> if (spinFrames.isNotEmpty()) spinFrames else jumpFrames
-                kotlin.math.abs(velocityX) > 1 -> runFrames
-                else -> idleFrames
+                !onGround -> if (spin.isNotEmpty()) spin else jump
+                speed > 0.4f -> run
+                else -> idle
             }
-            if (list.isNotEmpty()) currentFrame = (currentFrame + 1) % list.size
-        }
-
-        currentAnimation = when {
-            !onGround -> "spin"
-            kotlin.math.abs(velocityX) > 1 -> "run"
-            else -> "idle"
+            if (list.isNotEmpty()) frame = (frame + 1) % list.size
         }
     }
 
     private fun draw() {
         if (!holder.surface.isValid) return
-        val canvas = holder.lockCanvas() ?: return
+        val c = holder.lockCanvas() ?: return
 
-        canvas.drawColor(Color.rgb(40, 80, 160)) // céu
+        // Céu
+        c.drawColor(Color.rgb(56, 112, 208))
 
-        canvas.save()
-        canvas.translate(-cameraX, 0f)
+        c.save()
+        c.translate(-camX, 0f)
 
-        // Fundo com chunks
-        levelChunks.forEachIndexed { i, bmp ->
-            canvas.drawBitmap(bmp, i * 800f, screenY - bmp.height.toFloat() - 40, paint)
+        // Chunks como fundo/meio
+        chunks.forEachIndexed { i, bmp ->
+            val x = i * 700f
+            val y = screenH - bmp.height.toFloat() - 60f
+            c.drawBitmap(bmp, x, y, paint)
         }
+
+        // Chão longo
+        paint.color = Color.rgb(40, 160, 40)
+        c.drawRect(0f, screenH - 100f, camX + screenW + 2000f, screenH, paint)
 
         // Sonic
-        val frames = when (currentAnimation) {
-            "run" -> runFrames
-            "spin" -> if (spinFrames.isNotEmpty()) spinFrames else jumpFrames
-            else -> idleFrames
+        val list = when {
+            !onGround -> if (spin.isNotEmpty()) spin else jump
+            abs(velX) > 0.4f -> run
+            else -> idle
         }
-        if (frames.isNotEmpty()) {
-            var bmp = frames[currentFrame % frames.size]
+        if (list.isNotEmpty()) {
+            var bmp = list[frame % list.size]
             if (!facingRight) {
-                val m = Matrix()
-                m.preScale(-1f, 1f)
+                val m = Matrix().apply { preScale(-1f, 1f) }
                 bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
             }
-            canvas.drawBitmap(bmp, sonicX, sonicY, paint)
+            c.drawBitmap(bmp, sonicX, sonicY, paint)
         }
 
-        // Chão
-        paint.color = Color.rgb(34, 139, 34)
-        canvas.drawRect(0f, screenY - 80f, 3000f, screenY.toFloat(), paint)
+        c.restore()
 
-        canvas.restore()
+        // HUD fixo (igual ao vídeo)
+        c.drawText("SCORE", 36f, 70f, hudPaint)
+        c.drawText(score.toString().padStart(6), 200f, 70f, hudPaint)
+        c.drawText("TIME", 36f, 125f, hudPaint)
+        c.drawText(String.format("%d'%02d", timeSec / 60, timeSec % 60), 200f, 125f, hudPaint)
+        c.drawText("RINGS", 36f, 180f, hudPaint)
+        c.drawText(rings.toString(), 200f, 180f, hudPaint)
 
-        // HUD (fixo na tela, igual ao vídeo)
-        canvas.drawText("SCORE", 40f, 60f, hudPaint)
-        canvas.drawText(score.toString().padStart(6, ' '), 180f, 60f, hudPaint)
-        canvas.drawText("TIME", 40f, 110f, hudPaint)
-        canvas.drawText(String.format("%d'%02d", timeSeconds / 60, timeSeconds % 60), 180f, 110f, hudPaint)
-        canvas.drawText("RINGS", 40f, 160f, hudPaint)
-        canvas.drawText(rings.toString(), 180f, 160f, hudPaint)
+        // Controles
+        buttons["left"]?.let { c.drawBitmap(it, null, leftR, paint) }
+        buttons["right"]?.let { c.drawBitmap(it, null, rightR, paint) }
+        buttons["jump"]?.let { c.drawBitmap(it, null, jumpR, paint) }
 
-        // Controles virtuais
-        controlButtons["left"]?.let { canvas.drawBitmap(it, null, leftBtnRect, paint) }
-        controlButtons["right"]?.let { canvas.drawBitmap(it, null, rightBtnRect, paint) }
-        controlButtons["jump"]?.let { canvas.drawBitmap(it, null, jumpBtnRect, paint) }
-
-        holder.unlockCanvasAndPost(canvas)
+        holder.unlockCanvasAndPost(c)
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        val x = event.x
-        val y = event.y
-        when (event.actionMasked) {
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val x = e.x
+        val y = e.y
+        when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_POINTER_DOWN -> {
-                leftPressed = leftBtnRect.contains(x, y)
-                rightPressed = rightBtnRect.contains(x, y)
-                jumpPressed = jumpBtnRect.contains(x, y)
+                leftDown = leftR.contains(x, y)
+                rightDown = rightR.contains(x, y)
+                jumpDown = jumpR.contains(x, y)
             }
             else -> {
-                leftPressed = false
-                rightPressed = false
-                jumpPressed = false
+                leftDown = false
+                rightDown = false
+                jumpDown = false
             }
         }
         return true

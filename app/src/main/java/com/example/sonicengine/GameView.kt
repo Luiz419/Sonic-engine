@@ -194,7 +194,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         val sonic = getSonicRect()
         for (chunk in chunks) {
             val cr = chunk.rect
-            if (sonic.intersects(cr)) {
+            if (RectF.intersects(sonic, cr)) {
                 // Em cima da chunk
                 if (velY >= 0 && sonic.bottom - velY <= cr.top + 20) {
                     sonicY = cr.top - sonic.height()

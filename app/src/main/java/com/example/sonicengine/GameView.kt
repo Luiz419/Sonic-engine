@@ -16,23 +16,23 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var screenW = 0f
     private var screenH = 0f
-
     private var camX = 0f
 
-    private var sonicX = 200f
-    private var sonicY = 200f
+    private var sonicX = 220f
+    private var sonicY = 180f
     private var velX = 0f
     private var velY = 0f
+    private var groundSpeed = 0f
 
-    // Física controlada
-    private val ACCEL = 0.42f
-    private val DECEL = 1.8f
-    private val FRICTION = 0.55f
-    private val TOP_SPEED = 6.5f
-    private val GRAVITY = 1.35f
-    private val JUMP_FORCE = -14.5f
-    private val AIR_ACCEL = 0.08f
-    private val JUMP_CUTOFF = -5f
+    // Constantes originais do Sonic 1 escaladas
+    private val ACCEL = 0.046875f * 14f
+    private val DECEL = 0.5f * 6f
+    private val FRICTION = 0.046875f * 12f
+    private val TOP_SPEED = 6.0f * 2.1f
+    private val GRAVITY = 0.21875f * 9f
+    private val JUMP_FORCE = -6.5f * 3.2f
+    private val AIR_ACCEL = 0.09375f * 5f
+    private val JUMP_RELEASE = -4.0f * 2.8f
 
     private var facingRight = true
     private var onGround = false
@@ -40,8 +40,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private var jumpHeld = false
     private var idleTimer = 0
 
-    private val SPRITE_SCALE = 2.2f
-    private val CAMERA_ZOOM = 1.55f
+    private val SPRITE_SCALE = 2.15f
+    private val CAMERA_ZOOM = 1.7f
 
     private var score = 0
     private var rings = 0
@@ -49,7 +49,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private var timeFrame = 0
     private val hudPaint = Paint().apply {
         color = Color.WHITE
-        textSize = 36f
+        textSize = 34f
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         setShadowLayer(3f, 2f, 2f, Color.BLACK)
     }
@@ -95,12 +95,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     private fun loadBmp(path: String): Bitmap? {
         return try {
             val raw = BitmapFactory.decodeStream(context.assets.open(path))
-            Bitmap.createScaledBitmap(
-                raw,
-                (raw.width * SPRITE_SCALE).toInt(),
-                (raw.height * SPRITE_SCALE).toInt(),
-                false
-            )
+            Bitmap.createScaledBitmap(raw, (raw.width * SPRITE_SCALE).toInt(), (raw.height * SPRITE_SCALE).toInt(), false)
         } catch (_: Exception) { null }
     }
 
@@ -130,51 +125,40 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             jumpPressed = BitmapFactory.decodeStream(context.assets.open("controles/jump_pressed.png"))
         } catch (_: Exception) {}
 
-        // Mapa de teste: reto com algumas rampas
-        val chunkScale = 1.4f
-        val bottomY = 620f
+        val chunkScale = 1.35f
+        val bottomY = 580f
         val chunkW = 256f * chunkScale
 
-        // Alturas: 0 = plano, negativo = mais alto (rampa subindo)
         val heights = listOf(
-            0f, 0f, 0f, 0f, 0f,
-            -20f, -40f, -60f, -40f, -20f, 0f, 0f, 0f,
-            -15f, -35f, -55f, -35f, -15f, 0f, 0f,
-            0f, -25f, -50f, -75f, -50f, -25f, 0f, 0f, 0f,
-            0f, 0f, -20f, -40f, -20f, 0f, 0f, 0f, 0f
+            0f, 0f, 0f, 0f, 0f, 0f,
+            -18f, -36f, -54f, -36f, -18f, 0f, 0f, 0f,
+            -12f, -28f, -48f, -28f, -12f, 0f, 0f,
+            0f, -22f, -44f, -66f, -44f, -22f, 0f, 0f, 0f, 0f
         )
 
         heights.forEachIndexed { i, hOff ->
             try {
-                val idx = (i % 20) + 1
-                val bmp = BitmapFactory.decodeStream(
-                    context.assets.open(String.format("chunks/chunk_%02d.png", idx))
-                )
-                val sc = Bitmap.createScaledBitmap(
-                    bmp,
-                    (bmp.width * chunkScale).toInt(),
-                    (bmp.height * chunkScale).toInt(),
-                    false
-                )
-                val x = i * (chunkW - 1f)
+                val idx = (i % 18) + 1
+                val bmp = BitmapFactory.decodeStream(context.assets.open(String.format("chunks/chunk_%02d.png", idx)))
+                val sc = Bitmap.createScaledBitmap(bmp, (bmp.width * chunkScale).toInt(), (bmp.height * chunkScale).toInt(), false)
+                val x = i * (chunkW - 2f)
                 val y = bottomY - sc.height + hOff
                 chunks.add(Chunk(sc, x, y))
             } catch (_: Exception) {}
         }
 
-        // Sonic nasce em cima do primeiro chunk
         if (chunks.isNotEmpty()) {
-            sonicX = 180f
-            sonicY = chunks[0].y - 65f
+            sonicX = 200f
+            sonicY = chunks[0].y - 62f
         }
     }
 
     override fun surfaceCreated(h: SurfaceHolder) {
         screenW = width.toFloat()
         screenH = height.toFloat()
-        val dpadSize = 180f
-        val jumpSize = 145f
-        val m = 16f
+        val dpadSize = 175f
+        val jumpSize = 140f
+        val m = 14f
         dpadR = RectF(m, screenH - dpadSize - m, m + dpadSize, screenH - m)
         jumpR = RectF(screenW - jumpSize - m, screenH - jumpSize - m, screenW - m, screenH - m)
         isPlaying = true
@@ -196,97 +180,85 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
     }
 
     private fun update() {
-        // Movimento
         if (onGround) {
             if (leftDown && !rightDown) {
-                if (velX > 0.1f) velX -= DECEL else velX -= ACCEL
+                if (groundSpeed > 0.15f) groundSpeed -= DECEL else groundSpeed -= ACCEL
                 facingRight = false
             } else if (rightDown && !leftDown) {
-                if (velX < -0.1f) velX += DECEL else velX += ACCEL
+                if (groundSpeed < -0.15f) groundSpeed += DECEL else groundSpeed += ACCEL
                 facingRight = true
             } else {
-                if (abs(velX) < FRICTION) velX = 0f
-                else velX -= FRICTION * sign(velX)
+                if (abs(groundSpeed) < FRICTION) groundSpeed = 0f
+                else groundSpeed -= FRICTION * sign(groundSpeed)
             }
-            velX = velX.coerceIn(-TOP_SPEED, TOP_SPEED)
+            groundSpeed = groundSpeed.coerceIn(-TOP_SPEED, TOP_SPEED)
+            velX = groundSpeed
         } else {
             if (leftDown) velX -= AIR_ACCEL
             if (rightDown) velX += AIR_ACCEL
-            velX = velX.coerceIn(-TOP_SPEED * 0.9f, TOP_SPEED * 0.9f)
+            velX = velX.coerceIn(-TOP_SPEED * 0.92f, TOP_SPEED * 0.92f)
+            groundSpeed = velX
         }
 
-        // Pulo corrigido
         if (jumpDown && onGround && !jumping) {
             velY = JUMP_FORCE
             jumping = true
             onGround = false
             jumpHeld = true
         }
-        if (!jumpDown) {
-            jumpHeld = false
-            jumping = false
-        }
-        if (!onGround && !jumpHeld && velY < JUMP_CUTOFF) {
-            velY = JUMP_CUTOFF
-        }
+        if (!jumpDown) jumpHeld = false
+        if (!onGround && !jumpHeld && velY < JUMP_RELEASE) velY = JUMP_RELEASE
 
         if (!onGround) velY += GRAVITY
-        velY = min(velY, 16f)
+        velY = min(velY, 15f)
 
         sonicX += velX
         sonicY += velY
 
-        // Colisão simples e estável
         onGround = false
-        val feetY = sonicY + 58f
-        val bodyLeft = sonicX + 10f
-        val bodyRight = sonicX + 48f
-        val bodyTop = sonicY + 8f
-        val bodyBottom = sonicY + 56f
-
-        var highestGround = Float.MAX_VALUE
+        val bodyL = sonicX + 12f
+        val bodyR = sonicX + 46f
+        val bodyT = sonicY + 6f
+        val bodyB = sonicY + 54f
+        var groundTop = Float.MAX_VALUE
 
         for (chunk in chunks) {
             val cr = chunk.rect
-
-            // Chão: pés em cima do chunk
-            if (bodyRight > cr.left + 8 && bodyLeft < cr.right - 8) {
-                if (bodyBottom >= cr.top - 8 && bodyBottom <= cr.top + 28 && velY >= 0) {
-                    if (cr.top < highestGround) highestGround = cr.top
+            if (bodyR > cr.left + 6 && bodyL < cr.right - 6) {
+                if (bodyB >= cr.top - 6 && bodyB <= cr.top + 32 && velY >= 0f) {
+                    if (cr.top < groundTop) groundTop = cr.top
                 }
             }
-
-            // Parede
-            if (bodyBottom > cr.top + 20 && bodyTop < cr.bottom - 10) {
-                if (velX > 0 && bodyRight > cr.left && bodyLeft < cr.left + 20) {
-                    sonicX = cr.left - 50
+            if (bodyB > cr.top + 18 && bodyT < cr.bottom - 8) {
+                if (velX > 0 && bodyR > cr.left && bodyL < cr.left + 16) {
+                    sonicX = cr.left - 48
                     velX = 0f
-                } else if (velX < 0 && bodyLeft < cr.right && bodyRight > cr.right - 20) {
+                    groundSpeed = 0f
+                } else if (velX < 0 && bodyL < cr.right && bodyR > cr.right - 16) {
                     sonicX = cr.right + 2
                     velX = 0f
+                    groundSpeed = 0f
                 }
             }
         }
 
-        // Aplica chão
-        if (highestGround < Float.MAX_VALUE) {
-            sonicY = highestGround - 58f
+        if (groundTop < Float.MAX_VALUE) {
+            sonicY = groundTop - 56f
             velY = 0f
             onGround = true
             jumping = false
         }
 
-        // Limites
-        if (sonicX < 5f) {
-            sonicX = 5f
+        if (sonicX < 8f) {
+            sonicX = 8f
             velX = 0f
+            groundSpeed = 0f
         }
 
-        if (onGround && abs(velX) < 0.1f && !upDown && !downDown) idleTimer++ else idleTimer = 0
+        if (onGround && abs(groundSpeed) < 0.08f && !upDown && !downDown) idleTimer++ else idleTimer = 0
 
-        // Câmera segue nos dois lados
-        val targetCam = sonicX - screenW * 0.32f / CAMERA_ZOOM
-        camX += (targetCam - camX) * 0.15f
+        val target = sonicX - screenW * 0.30f / CAMERA_ZOOM
+        camX += (target - camX) * 0.16f
         camX = max(0f, camX)
 
         timeFrame++
@@ -296,12 +268,12 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         }
 
         frameTick++
-        val spd = abs(velX)
+        val spd = abs(if (onGround) groundSpeed else velX)
         val delay = when {
             !onGround -> 2
-            spd > 5f -> 2
-            spd > 1.2f -> 3
-            spd > 0.15f -> 5
+            spd > 7f -> 2
+            spd > 1.5f -> 3
+            spd > 0.2f -> 5
             else -> 8
         }
         if (frameTick >= delay) {
@@ -316,9 +288,9 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             !onGround && animJump.isNotEmpty() -> animJump
             upDown && animLookUp.isNotEmpty() -> animLookUp
             downDown && animLookDown.isNotEmpty() -> animLookDown
-            abs(velX) > 4.8f && animRun.isNotEmpty() -> animRun
-            abs(velX) > 0.2f && animWalk.isNotEmpty() -> animWalk
-            idleTimer > 130 && animIdleLong.isNotEmpty() -> animIdleLong
+            abs(if (onGround) groundSpeed else velX) > 6.5f && animRun.isNotEmpty() -> animRun
+            abs(if (onGround) groundSpeed else velX) > 0.2f && animWalk.isNotEmpty() -> animWalk
+            idleTimer > 120 && animIdleLong.isNotEmpty() -> animIdleLong
             animIdle.isNotEmpty() -> animIdle
             else -> animWalk
         }
@@ -331,19 +303,17 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         c.drawColor(Color.rgb(56, 112, 208))
 
         c.save()
-        val zx = screenW * 0.35f
-        val zy = screenH * 0.5f
+        val zx = screenW * 0.32f
+        val zy = screenH * 0.48f
         c.translate(zx, zy)
         c.scale(CAMERA_ZOOM, CAMERA_ZOOM)
         c.translate(-zx, -zy)
         c.translate(-camX, 0f)
 
         paint.color = Color.rgb(28, 140, 28)
-        c.drawRect(0f, screenH - 60f, 20000f, screenH, paint)
+        c.drawRect(0f, screenH - 50f, 18000f, screenH, paint)
 
-        for (chunk in chunks) {
-            c.drawBitmap(chunk.bmp, chunk.x, chunk.y, paint)
-        }
+        for (chunk in chunks) c.drawBitmap(chunk.bmp, chunk.x, chunk.y, paint)
 
         val list = currentAnim()
         if (list.isNotEmpty()) {
@@ -357,12 +327,12 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
         c.restore()
 
-        c.drawText("SCORE", 18f, 48f, hudPaint)
-        c.drawText(score.toString().padStart(6), 150f, 48f, hudPaint)
-        c.drawText("TIME", 18f, 88f, hudPaint)
-        c.drawText(String.format("%d'%02d", timeSec / 60, timeSec % 60), 150f, 88f, hudPaint)
-        c.drawText("RINGS", 18f, 128f, hudPaint)
-        c.drawText(rings.toString(), 150f, 128f, hudPaint)
+        c.drawText("SCORE", 16f, 46f, hudPaint)
+        c.drawText(score.toString().padStart(6), 145f, 46f, hudPaint)
+        c.drawText("TIME", 16f, 84f, hudPaint)
+        c.drawText(String.format("%d'%02d", timeSec / 60, timeSec % 60), 145f, 84f, hudPaint)
+        c.drawText("RINGS", 16f, 122f, hudPaint)
+        c.drawText(rings.toString(), 145f, 122f, hudPaint)
 
         val dpadBmp = when {
             upDown -> dpadUp
@@ -386,9 +356,7 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         downDown = false
         jumpDown = false
 
-        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
-            return true
-        }
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) return true
 
         for (i in 0 until e.pointerCount) {
             val x = e.getX(i)
@@ -396,12 +364,12 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             if (dpadR.contains(x, y)) {
                 val dx = x - dpadR.centerX()
                 val dy = y - dpadR.centerY()
-                if (abs(dx) > abs(dy) * 0.6f) {
-                    if (dx < -10) leftDown = true
-                    if (dx > 10) rightDown = true
+                if (abs(dx) > abs(dy) * 0.55f) {
+                    if (dx < -8) leftDown = true
+                    if (dx > 8) rightDown = true
                 } else {
-                    if (dy < -10) upDown = true
-                    if (dy > 10) downDown = true
+                    if (dy < -8) upDown = true
+                    if (dy > 8) downDown = true
                 }
             }
             if (jumpR.contains(x, y)) jumpDown = true

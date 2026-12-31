@@ -19,8 +19,8 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
 
     private var camX = 0f
 
-    private var sonicX = 120f
-    private var sonicY = 300f
+    private var sonicX = 180f
+    private var sonicY = 0f
     private var velX = 0f
     private var velY = 0f
 
@@ -130,35 +130,23 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
             jumpPressed = BitmapFactory.decodeStream(context.assets.open("controles/jump_pressed.png"))
         } catch (_: Exception) {}
 
-        // Layout completo estilo Green Hill Zone Act 1
-        // Sequência longa com plataformas em alturas diferentes, gaps e seções elevadas
-        val chunkScale = 1.45f
-        val baseY = 520f
-        val layout = listOf(
-            // Início - terreno aberto
-            0f to 0f, 380f to -10f, 760f to 5f, 1140f to -5f, 1520f to 0f,
-            // Primeira elevação suave
-            1900f to -30f, 2280f to -50f, 2660f to -25f,
-            // Plataforma alta + gap
-            3100f to -90f, 3480f to -110f,
-            4000f to -20f, 4380f to 0f, 4760f to -15f,
-            // Seção com plataformas médias
-            5200f to -40f, 5580f to -70f, 5960f to -45f, 6340f to -20f,
-            // Gap grande
-            6900f to -5f, 7280f to 0f,
-            // Plataformas altas estilo GHZ
-            7800f to -120f, 8180f to -140f, 8560f to -100f,
-            9100f to -30f, 9480f to -10f, 9860f to 0f,
-            // Continuação longa
-            10300f to -25f, 10680f to -55f, 11060f to -35f, 11440f to -15f,
-            11900f to -80f, 12280f to -100f, 12660f to -60f,
-            13200f to 0f, 13580f to -10f, 13960f to 5f, 14340f to -5f,
-            // Final aproximado
-            14800f to -40f, 15180f to -70f, 15560f to -30f, 15940f to 0f,
-            16400f to -20f, 16780f to -50f, 17160f to -15f, 17540f to 0f,
-            18000f to -10f, 18380f to 0f
+        // Layout alinhado - chunks lado a lado com base correta
+        val chunkScale = 1.5f
+        val groundTop = 420f   // topo do chão principal
+        val chunkW = 256f * chunkScale
+        val chunkH = 256f * chunkScale
+
+        // Posições X sequenciais + variação de altura (offset negativo = mais alto)
+        val heights = listOf(
+            0f, 0f, 0f, -20f, -40f, -60f, -40f, -20f, 0f, 0f,
+            -30f, -70f, -100f, -70f, -30f, 0f, 0f,
+            -20f, -50f, -80f, -50f, -20f, 0f,
+            -40f, -90f, -120f, -90f, -40f, 0f, 0f,
+            -15f, -35f, -55f, -35f, -15f, 0f,
+            -25f, -60f, -90f, -60f, -25f, 0f, 0f, 0f
         )
-        layout.forEachIndexed { i, (px, off) ->
+
+        heights.forEachIndexed { i, hOff ->
             try {
                 val chunkIndex = (i % 54) + 1
                 val bmp = BitmapFactory.decodeStream(
@@ -170,8 +158,16 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
                     (bmp.height * chunkScale).toInt(),
                     false
                 )
-                chunks.add(Chunk(sc, px, baseY - sc.height + off))
+                val x = i * (chunkW - 2f)   // quase colados, leve sobreposição
+                val y = groundTop - hOff - sc.height
+                chunks.add(Chunk(sc, x, y))
             } catch (_: Exception) {}
+        }
+
+        // Sonic nasce em cima do primeiro chunk
+        if (chunks.isNotEmpty()) {
+            sonicY = chunks[0].y - 80f
+            sonicX = chunks[0].x + 80f
         }
     }
 
@@ -246,24 +242,62 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         sonicX += velX
         sonicY += velY
 
-        // Colisão melhorada
+        // Colisão + rampas
         onGround = false
+        var groundY = Float.MAX_VALUE
+        var slopeDir = 0f   // -1 descendo pra esquerda, +1 descendo pra direita
+
         val sonic = getSonicRect()
+        val feetX = sonic.centerX()
+
         for (chunk in chunks) {
             val cr = chunk.rect
+            // Verifica se os pés estão acima deste chunk
+            if (feetX >= cr.left - 10 && feetX <= cr.right + 10) {
+                val top = cr.top
+                if (top < groundY && top <= sonic.bottom + 20 && top >= sonic.bottom - 40) {
+                    groundY = top
+                }
+            }
+            // Colisão lateral
             if (RectF.intersects(sonic, cr)) {
-                val prevBottom = sonic.bottom - velY
-                if (velY >= 0 && prevBottom <= cr.top + 14) {
-                    sonicY = cr.top - (sonic.height() - 4)
-                    velY = 0f
-                    onGround = true
-                    jumping = false
-                } else if (velX > 0 && sonic.right - velX <= cr.left + 4) {
+                if (velX > 0 && sonic.right - velX <= cr.left + 6 && sonic.centerY() > cr.top + 20) {
                     sonicX = cr.left - sonic.width() - 4
                     velX = 0f
-                } else if (velX < 0 && sonic.left - velX >= cr.right - 4) {
+                } else if (velX < 0 && sonic.left - velX >= cr.right - 6 && sonic.centerY() > cr.top + 20) {
                     sonicX = cr.right + 4
                     velX = 0f
+                }
+            }
+        }
+
+        // Aplica chão e rampa
+        if (groundY < Float.MAX_VALUE && velY >= -2f) {
+            val targetY = groundY - (sonic.height() - 4)
+            if (sonicY >= targetY - 25) {
+                sonicY = targetY
+                velY = 0f
+                onGround = true
+                jumping = false
+
+                // Detecta inclinação simples (altura dos vizinhos)
+                var leftH = groundY
+                var rightH = groundY
+                for (c in chunks) {
+                    if (c.x + c.bmp.width * 0.3f < feetX && c.x + c.bmp.width > feetX - 80) {
+                        leftH = min(leftH, c.y)
+                    }
+                    if (c.x < feetX + 80 && c.x + c.bmp.width * 0.7f > feetX) {
+                        rightH = min(rightH, c.y)
+                    }
+                }
+                val diff = rightH - leftH
+                if (abs(diff) > 8f) {
+                    slopeDir = sign(diff)   // positivo = sobe pra direita
+                    // Força da rampa
+                    val slopeForce = (abs(diff) / 60f).coerceIn(0.15f, 0.8f)
+                    if (slopeDir > 0) velX -= slopeForce * 0.6f   // sobe perde velocidade
+                    else velX += slopeForce * 0.9f                 // desce ganha velocidade
                 }
             }
         }

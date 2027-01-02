@@ -141,12 +141,14 @@ class GameView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
         return out
     }
 
-    private fun loadBmp(path: String, scale: Float = SPRITE_SCALE, removeBg: Boolean = true): Bitmap? = try {
-        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-        var raw = BitmapFactory.decodeStream(context.assets.open(path), null, opts) ?: return null
-        if (removeBg) raw = makeTransparent(raw)
-        Bitmap.createScaledBitmap(raw, (raw.width * scale).toInt().coerceAtLeast(1), (raw.height * scale).toInt().coerceAtLeast(1), false)
-    } catch (_: Exception) { null }
+    private fun loadBmp(path: String, scale: Float = SPRITE_SCALE, removeBg: Boolean = true): Bitmap? {
+        return try {
+            val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+            var raw = BitmapFactory.decodeStream(context.assets.open(path), null, opts) ?: return null
+            if (removeBg) raw = makeTransparent(raw)
+            Bitmap.createScaledBitmap(raw, (raw.width * scale).toInt().coerceAtLeast(1), (raw.height * scale).toInt().coerceAtLeast(1), false)
+        } catch (_: Exception) { null }
+    }
 
     private fun loadFolder(folder: String, target: MutableList<Bitmap>, removeBg: Boolean = true) {
         try {
